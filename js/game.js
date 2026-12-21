@@ -346,17 +346,22 @@ class EduGame {
         this.selectedCard = null; this._markCards();
       }, '种植 ' + info.name);
     } else {
-      // 直接点空格子：答题自动生成植物（植物类型由答题表现决定）
+      // 直接点空格子（未选中卡片）：默认种向日葵，消耗阳光并在答对后给予阳光奖励
+      const type = 'sunflower', info = PLANT_TYPES[type];
+      if (this.sun < info.cost) { this._flash('阳光不足，先收集阳光吧'); return; }
+      if (this.cardCooldown[type] > 0) { this._flash('向日葵冷却中，稍等一下'); return; }
       const q = QuestionEngine.gen();
       this._askSolo(q, ok => {
         if (ok) {
-          const auto = this.sun < 100 ? (Math.random() < 0.5 ? 'sunflower' : 'peashooter')
-            : ['peashooter', 'gatlingpea', 'repeater'][this.qStats.right % 3];
-          this._placePlant(auto, r, c);
-          this.sun += 5;
+          this.sun -= info.cost;
+          this.cardCooldown[type] = 4;
+          this._placePlant(type, r, c);
+          this.sun += 10; // 答题奖励
           this._updateSun();
+        } else {
+          this.cardCooldown[type] = 3;
         }
-      }, '召唤植物');
+      }, '种植 ' + info.name);
     }
   }
 
