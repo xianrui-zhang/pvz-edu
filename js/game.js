@@ -487,6 +487,7 @@ class EduGame {
     const ok = this._eqAnswer(val, q.answer);
     const secs = (performance.now() - pl.qStart) / 1000;
     pl.total++; pl.q = null;
+    try { StatStore.record(q, ok, secs, 'battle'); } catch (e) { console.warn('统计记录失败（不影响游戏）', e); }
     if (ok) {
       pl.correct++; pl.timeSum += secs; pl.score += 10; pl.streak++;
       SFX.correct();

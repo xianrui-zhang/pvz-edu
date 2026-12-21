@@ -460,13 +460,34 @@ const QuestionEngine = {
 
   // ---------- 自定义题库导入 ----------
   _loadCustom() {
+    // 先同步读取旧版 localStorage 缓存，保证题库立即可用
     try {
       const raw = SafeStore.get('pvzEduCustomBanks');
       if (raw) this.custom = Object.assign(this.custom, JSON.parse(raw));
     } catch (e) { console.warn('自定义题库读取失败', e); }
+    // 再异步从 IndexedDB 读取，并迁移旧版 localStorage 数据
+    this.ready = LocalDB.ready.then(() => this._loadCustomFromDB());
+    return this.ready;
+  },
+  async _loadCustomFromDB() {
+    try {
+      let data = await LocalDB.getKV('customBanks');
+      if (!data) {
+        const raw = SafeStore.get('pvzEduCustomBanks');
+        if (raw) {
+          data = JSON.parse(raw);
+          await LocalDB.setKV('customBanks', data);
+        }
+      }
+      if (data) {
+        this.custom = Object.assign({ pinyinChars: [], englishWords: [], mathQuestions: [] }, data);
+      }
+    } catch (e) { console.warn('自定义题库(IndexedDB)读取失败', e); }
   },
   saveCustom() {
-    SafeStore.set('pvzEduCustomBanks', JSON.stringify(this.custom));
+    const data = JSON.parse(JSON.stringify(this.custom));
+    SafeStore.set('pvzEduCustomBanks', JSON.stringify(data)); // 兼容旧版/降级备份
+    LocalDB.setKV('customBanks', data).catch(e => console.warn('自定义题库写入失败', e));
   },
   importBank(subject, data) {
     let added = 0;
@@ -502,34 +523,136 @@ const QuestionEngine = {
 
 QuestionEngine._loadCustom();
 
-// ---------- 学习数据统计（localStorage） ----------
+// ---------- 学习数据统计（IndexedDB 本地累计，自动降级 localStorage/内存） ----------
 const StatStore = {
   KEY: 'pvzEduStats',
+  _list: [],
+  _ready: null,
+  _initialized: false,
+
+  init() {
+    if (this._initialized) return this._ready;
+    this._initialized = true;
+    this._ready = (async () => {
+      await LocalDB.ready;
+      let list = [];
+      try { list = await LocalDB.loadStats(); } catch (e) { list = []; }
+      // 迁移旧版 localStorage 统计数据（仅当使用 IndexedDB 且 IDB 为空时）
+      if (LocalDB.usingIDB() && (!list || !list.length)) {
+        try {
+          const raw = SafeStore.get(this.KEY);
+          const legacy = raw ? (JSON.parse(raw) || []) : [];
+          if (legacy.length) {
+            for (const r of legacy) await LocalDB.addStat(r);
+            SafeStore.remove(this.KEY);
+            list = legacy;
+          }
+        } catch (e) { console.warn('旧版统计数据迁移失败', e); }
+      }
+      // 加载期间若已有新记录，合并到后面
+      this._list = (Array.isArray(list) ? list : []).concat(this._list);
+      if (this._list.length > 5000) this._list = this._list.slice(-5000);
+      return this;
+    })();
+    return this._ready;
+  },
+  whenReady() { return this._ready || this.init(); },
+
   record(q, correct, seconds, mode) {
     try {
-      let all = this.all();
-      all.push({ kp: q.kp, subject: QuestionEngine.config.subject, correct: !!correct, t: Math.round(seconds), time: Date.now(), mode });
-      if (all.length > 2000) all = all.slice(-2000);
-      SafeStore.set(this.KEY, JSON.stringify(all));
+      const r = {
+        kp: q.kp || '未分类',
+        subject: QuestionEngine.config.subject,
+        grade: QuestionEngine.config.grade,
+        correct: !!correct,
+        t: Math.round((seconds || 0) * 10) / 10,
+        time: Date.now(),
+        mode: mode || 'solo',
+        text: (q.text || '').slice(0, 60),
+      };
+      this._list.push(r);
+      if (this._list.length > 5000) this._list = this._list.slice(-5000);
+      LocalDB.addStat(r).catch(e => console.warn('统计写入失败（不影响游戏）', e));
     } catch (e) { console.warn('统计记录失败（不影响游戏）', e); }
   },
-  all() { try { return JSON.parse(SafeStore.get(this.KEY)) || []; } catch (e) { return []; } },
-  report() {
-    const all = this.all();
-    const byKp = {};
-    all.forEach(r => {
-      if (!byKp[r.kp]) byKp[r.kp] = { total: 0, right: 0, timeSum: 0 };
-      byKp[r.kp].total++; if (r.correct) byKp[r.kp].right++; byKp[r.kp].timeSum += r.t;
-    });
-    const list = Object.entries(byKp).map(([kp, v]) => ({
-      kp, total: v.total, right: v.right, acc: Math.round(v.right / v.total * 100), avgT: Math.round(v.timeSum / v.total),
-    })).sort((a, b) => a.acc - b.acc);
+
+  all() { return this._list; },
+
+  _calc(arr) {
+    const total = arr.length;
+    const right = arr.filter(r => r.correct).length;
+    const timeSum = arr.reduce((s, r) => s + (+r.t || 0), 0);
     return {
-      total: all.length,
-      acc: all.length ? Math.round(all.filter(r => r.correct).length / all.length * 100) : 0,
-      kps: list,
-      weak: list.filter(x => x.total >= 3 && x.acc < 70).slice(0, 6),
+      total, right,
+      acc: total ? Math.round(right / total * 100) : 0,
+      avgT: total ? Math.round(timeSum / total * 10) / 10 : 0,
     };
   },
-  clear() { SafeStore.remove(this.KEY); },
+
+  report() {
+    const all = this._list;
+    const overall = this._calc(all);
+
+    // 知识点维度
+    const byKp = {};
+    all.forEach(r => { const k = r.kp || '未分类'; (byKp[k] = byKp[k] || []).push(r); });
+    const kps = Object.entries(byKp)
+      .map(([kp, arr]) => Object.assign({ kp }, this._calc(arr)))
+      .sort((a, b) => a.acc - b.acc || b.total - a.total);
+    const weak = kps.filter(x => x.total >= 3 && x.acc < 70).slice(0, 6);
+
+    // 科目 / 模式 / 年级维度
+    const bySubject = {};
+    ['pinyin', 'english', 'math'].forEach(s => {
+      bySubject[s] = this._calc(all.filter(r => r.subject === s));
+    });
+    const byMode = {
+      solo: this._calc(all.filter(r => r.mode !== 'battle')),
+      battle: this._calc(all.filter(r => r.mode === 'battle')),
+    };
+    const byGradeMap = {};
+    all.forEach(r => { if (r.grade) (byGradeMap[r.grade] = byGradeMap[r.grade] || []).push(r); });
+    const grades = Object.keys(byGradeMap)
+      .map(g => Object.assign({ grade: +g }, this._calc(byGradeMap[g])))
+      .sort((a, b) => a.grade - b.grade);
+
+    // 日期维度：今天 + 近 7 天
+    const dayKey = ts => {
+      const d = new Date(ts);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
+    const now = new Date();
+    const todayKey = dayKey(Date.now());
+    const today = this._calc(all.filter(r => dayKey(r.time) === todayKey));
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const key = dayKey(d.getTime());
+      const c = this._calc(all.filter(r => dayKey(r.time) === key));
+      days.push({ key, label: (d.getMonth() + 1) + '/' + d.getDate(), total: c.total, acc: c.acc });
+    }
+
+    // 连续学习天数（今天尚未答题时不打断连续）
+    let streakDays = 0;
+    for (let i = 0; i < 365; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const has = all.some(r => dayKey(r.time) === dayKey(d.getTime()));
+      if (has) streakDays++;
+      else if (i === 0) continue;
+      else break;
+    }
+
+    return Object.assign({}, overall, {
+      today, days, bySubject, byMode, grades, kps, weak, streakDays,
+      recent: all.slice(-30).reverse(),
+      storage: LocalDB.usingIDB() ? 'IndexedDB' : 'localStorage',
+    });
+  },
+
+  async clear() {
+    this._list = [];
+    try { SafeStore.remove(this.KEY); } catch (e) {}
+    try { await LocalDB.clearStats(); } catch (e) { console.warn('清空统计数据失败', e); }
+  },
 };
+StatStore.init();

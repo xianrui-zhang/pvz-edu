@@ -72,7 +72,27 @@ $('#cfg-subject').addEventListener('click', () => {
 
 $('#btn-start').onclick = () => startGame();
 
-function startGame() {
+// 等待本地数据加载完成，但最多等待 ms 毫秒（极端环境下 IndexedDB 卡住也不影响开局）
+function withTimeout(promise, ms) {
+  if (!promise || typeof promise.then !== 'function') return Promise.resolve();
+  return Promise.race([
+    promise.catch(() => null),
+    new Promise(resolve => setTimeout(resolve, ms)),
+  ]);
+}
+
+let _starting = false;
+async function startGame() {
+  if (_starting) return;
+  _starting = true;
+  try {
+    // 确保本地数据（IndexedDB 题库/统计）加载完成后再开局（最长等待 800ms，避免异常环境卡住）
+    await Promise.all([
+      withTimeout(QuestionEngine.ready, 800),
+      withTimeout(StatStore.whenReady && StatStore.whenReady(), 800),
+    ]);
+  } catch (e) { console.warn('本地数据初始化等待失败（继续开局）', e); }
+  _starting = false;
   show('game');
   const opts = {
     mode: CFG.mode, subject: CFG.subject, grade: CFG.grade,
@@ -166,30 +186,108 @@ $('#bank-file').onchange = e => {
 };
 
 // ---------------- 学习统计 ----------------
-function renderStats() {
+const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
+const SUBJECT_NAME = { pinyin: '拼音', english: '英语', math: '数学' };
+const fmtTime = ts => {
+  const d = new Date(ts);
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' ' +
+    String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+};
+const accColor = a => a >= 80 ? '#2e7d32' : (a >= 60 ? '#ef6c00' : '#c62828');
+
+async function renderStats() {
   const box = $('#stats-body');
+  box.innerHTML = '<h2>📊 学习统计</h2><p style="margin:16px 0;color:#888;">正在读取本地数据…</p>';
+  if (StatStore.whenReady) { try { await withTimeout(StatStore.whenReady(), 1500); } catch (e) {} }
   const rep = StatStore.report();
   if (!rep.total) {
-    box.innerHTML = '<h2>📊 学习统计</h2><p style="margin:16px 0;color:#888;">还没有答题记录，快去玩一局吧！</p><div class="btn-row"><button class="mbtn ghost" data-nav2="menu">返回</button></div>';
+    box.innerHTML = `<h2>📊 学习统计</h2>
+      <p style="margin:16px 0;color:#888;">还没有答题记录，快去玩一局吧！</p>
+      <p class="cfg-hint">答题数据会保存在本机浏览器中，累计计入这里。</p>
+      <div class="btn-row"><button class="mbtn ghost" data-nav2="menu">返回</button></div>`;
     bindBack(box); return;
   }
+
   let html = `<h2>📊 学习统计</h2>
-    <p style="margin:12px 0;">累计答题 <b>${rep.total}</b> 次 · 总正确率 <span class="acc-big">${rep.acc}%</span></p>`;
-  if (rep.weak.length) {
-    html += `<p><b>⚠️ 薄弱知识点（正确率 &lt; 70%）：</b></p><div>${rep.weak.map(w => `<span class="weak-tag">${w.kp}（${w.acc}%）</span>`).join('')}</div>`;
-  } else {
-    html += '<p>✅ 暂无明显薄弱知识点，继续加油！</p>';
-  }
-  html += `<table class="stat-table"><tr><th>知识点</th><th>答题数</th><th>正确率</th><th>平均用时</th></tr>`;
-  rep.kps.forEach(k => {
-    html += `<tr><td>${k.kp}</td><td>${k.total}</td><td>${k.acc}%</td><td>${k.avgT} 秒</td></tr>`;
+    <div class="stat-cards">
+      <div class="stat-card"><div class="sc-val">${rep.total}</div><div class="sc-lab">累计答题</div></div>
+      <div class="stat-card"><div class="sc-val" style="color:${accColor(rep.acc)}">${rep.acc}%</div><div class="sc-lab">总正确率</div></div>
+      <div class="stat-card"><div class="sc-val">${rep.today.total}</div><div class="sc-lab">今日答题${rep.today.total ? '（' + rep.today.acc + '%）' : ''}</div></div>
+      <div class="stat-card"><div class="sc-val">${rep.avgT}s</div><div class="sc-lab">平均用时</div></div>
+      <div class="stat-card"><div class="sc-val">${rep.streakDays}</div><div class="sc-lab">连续学习天数</div></div>
+    </div>`;
+
+  // 分科目累计
+  html += `<h3 class="stat-h">📚 分科目累计</h3><div class="subj-grid">`;
+  Object.keys(SUBJECT_NAME).forEach(s => {
+    const v = rep.bySubject[s];
+    html += `<div class="subj-card">
+      <div class="sj-head"><b>${SUBJECT_NAME[s]}</b><span>${v.total ? v.acc + '%' : '暂无数据'}</span></div>
+      <div class="bar"><i style="width:${v.total ? v.acc : 0}%;background:${accColor(v.acc)}"></i></div>
+      <div class="sj-sub">答题 ${v.total} 次${v.total ? ' · 正确 ' + v.right + ' 次 · 平均 ' + v.avgT + ' 秒' : ''}</div>
+    </div>`;
   });
-  html += `</table><div class="btn-row">
+  html += `</div>`;
+
+  // 近 7 天趋势
+  const maxDay = Math.max(1, ...rep.days.map(d => d.total));
+  html += `<h3 class="stat-h">📅 近 7 天答题</h3><div class="week-chart">`;
+  rep.days.forEach(d => {
+    const h = d.total ? Math.max(8, Math.round(d.total / maxDay * 64)) : 2;
+    html += `<div class="wc-col" title="${d.key}：${d.total} 题${d.total ? '，正确率 ' + d.acc + '%' : ''}">
+      <div class="wc-num">${d.total || ''}</div>
+      <div class="wc-bar" style="height:${h}px;background:${d.total ? accColor(d.acc) : '#e0e0e0'}"></div>
+      <div class="wc-lab">${d.label}</div>
+    </div>`;
+  });
+  html += `</div>`;
+
+  // 薄弱知识点
+  if (rep.weak.length) {
+    html += `<p style="margin-top:14px;"><b>⚠️ 薄弱知识点（正确率 &lt; 70%）：</b></p><div>${rep.weak.map(w => `<span class="weak-tag">${escHtml(w.kp)}（${w.acc}%，${w.total} 题）</span>`).join('')}</div>`;
+  } else {
+    html += `<p style="margin-top:14px;">✅ 暂无明显薄弱知识点，继续加油！</p>`;
+  }
+
+  // 模式 / 年级累计
+  html += `<h3 class="stat-h">🎮 模式与年级累计</h3>
+    <p class="cfg-hint" style="font-size:14px;color:#555;">单人生存：答题 <b>${rep.byMode.solo.total}</b> 次，正确率 ${rep.byMode.solo.total ? rep.byMode.solo.acc + '%' : '-'} · 双人对战：答题 <b>${rep.byMode.battle.total}</b> 次，正确率 ${rep.byMode.battle.total ? rep.byMode.battle.acc + '%' : '-'}</p>`;
+  if (rep.grades.length) {
+    html += `<p class="cfg-hint" style="font-size:14px;color:#555;">${rep.grades.map(g => `年级 ${g.grade}：${g.total} 题（${g.acc}%）`).join(' · ')}</p>`;
+  }
+
+  // 知识点明细
+  html += `<h3 class="stat-h">📖 知识点明细</h3>
+    <div class="table-scroll"><table class="stat-table"><tr><th>知识点</th><th>答题数</th><th>正确率</th><th>平均用时</th></tr>`;
+  rep.kps.forEach(k => {
+    html += `<tr><td>${escHtml(k.kp)}</td><td>${k.total}</td><td style="color:${accColor(k.acc)};font-weight:bold;">${k.acc}%</td><td>${k.avgT} 秒</td></tr>`;
+  });
+  html += `</table></div>`;
+
+  // 最近答题记录
+  html += `<h3 class="stat-h">🕘 最近答题记录（展示最近 30 条）</h3><div class="recent-list">`;
+  rep.recent.forEach(r => {
+    html += `<div class="recent-item" title="${escHtml(r.text || '')}">
+      <span class="ri-time">${fmtTime(r.time)}</span>
+      <span class="ri-subj">${SUBJECT_NAME[r.subject] || escHtml(r.subject)}</span>
+      <span class="ri-kp">${escHtml(r.kp)}</span>
+      <span class="ri-res ${r.correct ? 'ok' : 'no'}">${r.correct ? '✅' : '❌'}</span>
+      <span class="ri-t">${r.t}秒</span>
+      <span class="ri-mode">${r.mode === 'battle' ? '对战' : '单人'}</span>
+    </div>`;
+  });
+  html += `</div>`;
+
+  html += `<div class="btn-row">
     <button class="mbtn ghost" id="btn-stats-clear">🗑 清空统计数据</button>
     <button class="mbtn ghost" data-nav2="menu">返回</button></div>`;
   box.innerHTML = html;
   bindBack(box);
-  $('#btn-stats-clear').onclick = () => { if (confirm('确定清空所有学习统计数据吗？')) { StatStore.clear(); renderStats(); } };
+  $('#btn-stats-clear').onclick = async () => {
+    if (confirm('确定清空所有学习统计数据吗？')) { await StatStore.clear(); renderStats(); }
+  };
 }
 function bindBack(box) {
   box.querySelectorAll('[data-nav2]').forEach(b => b.onclick = () => show(b.dataset.nav2));
@@ -197,4 +295,5 @@ function bindBack(box) {
 
 // ---------------- 初始化 ----------------
 renderBankInfo();
+if (QuestionEngine.ready) QuestionEngine.ready.then(() => renderBankInfo()).catch(() => {});
 show('menu');
