@@ -111,6 +111,7 @@ class EduGame {
     this.dying = [];          // 播放死亡动画的僵尸
     this.selectedCard = null;
     this.cardCooldown = {};   // type -> 剩余秒
+    this.cardCdMax = {};      // type -> 冷却总时长（用于冷却进度动效）
     this.attackLock = 0;      // 答错后植物停火剩余秒
     this.attackBuff = 0;      // 答对波次题后攻击加成剩余秒
     this.nextSunFall = 5;
@@ -233,7 +234,7 @@ class EduGame {
       const bar = el('div', 'cardbar');
       Object.entries(PLANT_TYPES).forEach(([type, p]) => {
         const card = el('div', 'plant-card');
-        card.innerHTML = `<img class="cardimg" src="images/cards/${CARD_IMG[type]}" alt="${p.name}"><span class="cost">☀${p.cost}</span><span class="pname">${p.name}</span>`;
+        card.innerHTML = `<img class="cardimg" src="images/cards/${CARD_IMG[type]}" alt="${p.name}"><span class="cost">☀${p.cost}</span><span class="pname">${p.name}</span><span class="cd-mask"></span><span class="cd-num"></span>`;
         card.onclick = () => this._selectCard(type, card);
         card.dataset.type = type;
         bar.appendChild(card);
@@ -328,41 +329,26 @@ class EduGame {
     }
     if (this.o.mode !== 'solo') return;
     if (existing) { this._flash('这里已经有植物啦'); return; }
+    // 未选中卡片时不响应（避免点阳光落空时误触发出题/种植）
+    if (!this.selectedCard) return;
 
-    if (this.selectedCard) {
-      const type = this.selectedCard, info = PLANT_TYPES[type];
-      if (this.sun < info.cost || this.cardCooldown[type] > 0) { this._flash('阳光不足或卡片冷却中'); return; }
-      const q = QuestionEngine.gen();
-      this._askSolo(q, ok => {
-        if (ok) {
-          this.sun -= info.cost;
-          this.cardCooldown[type] = 4;
-          this._placePlant(type, r, c);
-          this.sun += 10; // 答题奖励
-          this._updateSun();
-        } else {
-          this.cardCooldown[type] = 3;
-        }
-        this.selectedCard = null; this._markCards();
-      }, '种植 ' + info.name);
-    } else {
-      // 直接点空格子（未选中卡片）：默认种向日葵，消耗阳光并在答对后给予阳光奖励
-      const type = 'sunflower', info = PLANT_TYPES[type];
-      if (this.sun < info.cost) { this._flash('阳光不足，先收集阳光吧'); return; }
-      if (this.cardCooldown[type] > 0) { this._flash('向日葵冷却中，稍等一下'); return; }
-      const q = QuestionEngine.gen();
-      this._askSolo(q, ok => {
-        if (ok) {
-          this.sun -= info.cost;
-          this.cardCooldown[type] = 4;
-          this._placePlant(type, r, c);
-          this.sun += 10; // 答题奖励
-          this._updateSun();
-        } else {
-          this.cardCooldown[type] = 3;
-        }
-      }, '种植 ' + info.name);
-    }
+    const type = this.selectedCard, info = PLANT_TYPES[type];
+    if (this.sun < info.cost || this.cardCooldown[type] > 0) { this._flash('阳光不足或卡片冷却中'); return; }
+    const q = QuestionEngine.gen();
+    this._askSolo(q, ok => {
+      if (ok) {
+        this.sun -= info.cost;
+        this.cardCooldown[type] = 4;
+        this.cardCdMax[type] = 4;
+        this._placePlant(type, r, c);
+        this.sun += 10; // 答题奖励
+        this._updateSun();
+      } else {
+        this.cardCooldown[type] = 3;
+        this.cardCdMax[type] = 3;
+      }
+      this.selectedCard = null; this._markCards();
+    }, '种植 ' + info.name);
   }
 
   _placePlant(type, r, c) {
@@ -375,9 +361,7 @@ class EduGame {
     const p = { type, info, row: r, col: c, hp: info.hp, maxHp: info.hp,
       produceT: info.boom ? 1.2 : 3 + Math.random() * 3, shootT: Math.random(),
       chewT: 0, biteT: 0, chompTarget: null,
-      el: d, img: d.querySelector('img'), curFrame: null, shooting: false, boomed: false, hpBar: null };
-    // 血条
-    const hb = el('div', 'hpbar'); d.appendChild(hb); p.hpBar = hb;
+      el: d, img: d.querySelector('img'), curFrame: null, shooting: false, boomed: false };
     this.plants.push(p);
     SFX.plant();
     d.classList.add('pop');
@@ -576,8 +560,7 @@ class EduGame {
     const speed = info.speed * this.o.zombieSpeedMul;
     const z = { type, info, row, x: ZOMBIE_SPAWN_X, hp: info.hp, maxHp: info.hp,
       speed, dmg: info.dmg, slowT: 0, eating: null, el: d, img: d.querySelector('.zimg'),
-      curFrame: null, animT: Math.random() * 3,
-      hpBar: (() => { const hb = el('div', 'hpbar'); d.appendChild(hb); return hb; })() };
+      curFrame: null, animT: Math.random() * 3 };
     this.zombies.push(z);
     return z;
   }
@@ -646,8 +629,8 @@ class EduGame {
           this._spawnZombie(s.type, Math.floor(Math.random() * ROWS));
         }
       }
-      // 卡片冷却
-      Object.keys(this.cardCooldown).forEach(k => { if (this.cardCooldown[k] > 0) this.cardCooldown[k] -= dt; this._updateCardCd(k); });
+      // 卡片冷却（每帧刷新全部卡片的冷却进度/可用状态）
+      Object.keys(PLANT_TYPES).forEach(k => { if (this.cardCooldown[k] > 0) this.cardCooldown[k] -= dt; this._updateCardCd(k); });
       // 天降阳光
       this.nextSunFall -= dt;
       if (this.nextSunFall <= 0) { this._dropSun(); this.nextSunFall = 7 + Math.random() * 4; }
@@ -831,7 +814,6 @@ class EduGame {
     SFX.zombieDown();
     this.zombies = this.zombies.filter(x => x !== z);
     z.hp = 0;
-    z.hpBar.style.width = '0%';
     z.dying = true; z.dieT = 0; z.curFrame = null;
     this.dying.push(z);
   }
@@ -857,10 +839,21 @@ class EduGame {
   _updateSun() { if (this.sunEl) this.sunEl.textContent = '☀ ' + this.sun; }
 
   _updateCardCd(type) {
-    const card = this.cardEls[type]; if (!card) return;
+    const card = this.cardEls && this.cardEls[type]; if (!card) return;
     const cd = this.cardCooldown[type] || 0;
     const info = PLANT_TYPES[type];
-    card.classList.toggle('cooldown', cd > 0 || this.sun < info.cost);
+    const cooling = cd > 0;
+    const unaffordable = this.sun < info.cost;
+    card.classList.toggle('cooldown', cooling || unaffordable);
+    card.classList.toggle('cd-active', cooling);
+    card.classList.toggle('unaffordable', !cooling && unaffordable);
+    const mask = card.querySelector('.cd-mask');
+    if (mask) {
+      const max = this.cardCdMax[type] || 4;
+      mask.style.setProperty('--p', Math.max(0, Math.min(1, cd / max)).toFixed(3));
+    }
+    const num = card.querySelector('.cd-num');
+    if (num) num.textContent = cooling ? Math.ceil(cd) : '';
   }
 
   _flash(msg) {
@@ -876,8 +869,6 @@ class EduGame {
     this.plants.forEach(p => {
       p.el.style.left = cellX(p.col) - 36 + 'px';
       p.el.style.top = cellY(p.row) - 44 + 'px';
-      p.hpBar.style.width = Math.max(0, p.hp / p.maxHp * 100) + '%';
-      p.hpBar.style.background = p.hp / p.maxHp > 0.5 ? '#4caf50' : '#ff9800';
       // 选帧：咬合/咀嚼→大嘴花专用帧；射击→攻击帧；坚果墙→按血量切换受损形态；其他→待机帧
       let frames;
       if (p.info.chomp) {
@@ -891,8 +882,6 @@ class EduGame {
     this.zombies.forEach(z => {
       z.el.style.left = z.x - 50 + 'px';
       z.el.style.top = cellY(z.row) - 62 + 'px';
-      z.hpBar.style.width = Math.max(0, z.hp / z.maxHp * 100) + '%';
-      z.hpBar.style.background = z.hp / z.maxHp > 0.5 ? '#4caf50' : (z.hp / z.maxHp > 0.25 ? '#ff9800' : '#e53935');
       const frames = z.eating ? ZOMBIE_FRAMES.attack : ZOMBIE_FRAMES.run;
       const f = frames[Math.floor((this.time * 12 + z.animT * 9) % frames.length)];
       if (z.curFrame !== f) { z.img.src = f; z.curFrame = f; }
