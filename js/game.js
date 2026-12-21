@@ -241,9 +241,10 @@ class EduGame {
       });
       const shovel = el('div', 'plant-card shovel');
       shovel.innerHTML = '<img src="images/shovel.svg" alt="铲子"><span class="pname">铲子</span>';
-      shovel.onclick = () => { this.selectedCard = 'shovel'; this._markCards(); };
+      shovel.onclick = () => { this.selectedCard = 'shovel'; this._markCards(shovel); };
       bar.appendChild(shovel);
       stage.appendChild(bar);
+      this.shovelEl = shovel;
       this.cardEls = {};
       bar.querySelectorAll('.plant-card').forEach(c => { if (c.dataset.type) this.cardEls[c.dataset.type] = c; });
     }
@@ -315,9 +316,9 @@ class EduGame {
     this._markCards(cardEl);
   }
   _markCards(active) {
-    Object.values(this.cardEls).forEach(c => c.classList.remove('active'));
+    Object.values(this.cardEls || {}).forEach(c => c.classList.remove('active'));
+    if (this.shovelEl) this.shovelEl.classList.remove('active');
     if (active) active.classList.add('active');
-    else Object.values(this.cardEls).forEach(c => c.classList.remove('active'));
   }
 
   _onCell(r, c) {
