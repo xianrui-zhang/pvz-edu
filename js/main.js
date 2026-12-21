@@ -47,7 +47,7 @@ const segVal = id => $(id).querySelector('.active').dataset.v;
 
 // ---------------- 配置页 ----------------
 const CFG = {
-  subject: 'pinyin', mode: 'solo', grade: 2,
+  subject: 'pinyin', mode: 'solo', grade: 4,
   zspeed: 1, ppower: 1, answer: 'choice', duration: 180,
 };
 

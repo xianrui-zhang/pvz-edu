@@ -8,6 +8,21 @@
 const ROWS = 5, COLS = 9, CELL_W = 88, CELL_H = 100;
 const FIELD_W = COLS * CELL_W, FIELD_H = ROWS * CELL_H;
 
+// 背景原图 1400×600，其中草坪区域约为 x:246~1000、y:60~578
+// 把背景草坪精确对齐到 9×5 的格子区域，四周只露出少量房子/马路/栅栏作装饰，
+// 这样所有格子（植物/小推车/僵尸入口）都严格落在草坪上
+const BG_SRC = { w: 1400, h: 600 };
+const LAWN_SRC = { x: 246, y: 60, w: 754, h: 518 };
+const MARGIN_X = 60, MARGIN_TOP = 40, MARGIN_BOTTOM = 20;
+const FIELD_TOTAL_W = FIELD_W + MARGIN_X * 2;
+const FIELD_TOTAL_H = FIELD_H + MARGIN_TOP + MARGIN_BOTTOM;
+const BG_SX = FIELD_W / LAWN_SRC.w, BG_SY = FIELD_H / LAWN_SRC.h;
+const BG_DISP_W = BG_SRC.w * BG_SX, BG_DISP_H = BG_SRC.h * BG_SY;
+const BG_OFF_X = MARGIN_X - LAWN_SRC.x * BG_SX;
+const BG_OFF_Y = MARGIN_TOP - LAWN_SRC.y * BG_SY;
+const MOWER_X = -42;                // 小推车停在草坪左侧装饰带（房子前）
+const ZOMBIE_SPAWN_X = FIELD_W + 24; // 僵尸从草坪右侧马路进入
+
 // 逐帧动画列表生成器（images/plants/..., images/zombies/...）
 function frameList(dir, prefix, n, pad = 2) {
   const arr = [];
@@ -78,7 +93,7 @@ class EduGame {
   constructor(root, opts) {
     this.root = root;
     this.o = Object.assign({
-      mode: 'solo', subject: 'pinyin', grade: 2,
+      mode: 'solo', subject: 'pinyin', grade: 4,
       zombieSpeedMul: 1, plantPowerMul: 1, duration: 300, answerMode: 'choice',
       onFinish: () => {},
     }, opts);
@@ -130,6 +145,7 @@ class EduGame {
     this.root.appendChild(wrap);
 
     const stage = el('div', 'stage' + (this.o.mode === 'battle' ? ' battle' : ''));
+    this.stageEl = stage;
     wrap.appendChild(stage);
 
     // 顶栏
@@ -163,32 +179,47 @@ class EduGame {
       main.appendChild(this.p1Panel.box);
     }
 
-    // 战场
+    // 战场：装饰背景层 + 严格对应草坪的 9×5 格子层
     const fieldWrap = el('div', 'field-wrap');
+    fieldWrap.style.width = FIELD_TOTAL_W + 'px';
+    fieldWrap.style.height = FIELD_TOTAL_H + 'px';
+
+    const bg = el('div', 'field-bg');
+    bg.style.width = BG_DISP_W + 'px';
+    bg.style.height = BG_DISP_H + 'px';
+    bg.style.left = BG_OFF_X + 'px';
+    bg.style.top = BG_OFF_Y + 'px';
+    fieldWrap.appendChild(bg);
+
     const field = el('div', 'field');
+    field.style.left = MARGIN_X + 'px';
+    field.style.top = MARGIN_TOP + 'px';
     field.style.width = FIELD_W + 'px';
     field.style.height = FIELD_H + 'px';
     this.field = field;
+    this.bgEl = bg;
     fieldWrap.appendChild(field);
     main.appendChild(fieldWrap);
 
-    // 格子
+    // 格子（仅覆盖草坪区域）
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       const cell = el('div', 'grid-cell');
       cell.style.left = c * CELL_W + 'px';
       cell.style.top = r * CELL_H + 'px';
+      cell.style.width = CELL_W + 'px';
+      cell.style.height = CELL_H + 'px';
       cell.dataset.r = r; cell.dataset.c = c;
       cell.onclick = () => this._onCell(r, c);
       field.appendChild(cell);
     }
 
-    // 小推车
+    // 小推车（停在草坪左侧边缘）
     for (let r = 0; r < ROWS; r++) {
       const m = el('img', 'mower');
       m.src = 'images/car.png';
-      m.style.left = '4px'; m.style.top = cellY(r) - 24 + 'px';
+      m.style.left = MOWER_X + 'px'; m.style.top = cellY(r) - 24 + 'px';
       field.appendChild(m);
-      this.mowers.push({ row: r, alive: true, running: false, el: m, x: 4 });
+      this.mowers.push({ row: r, alive: true, running: false, el: m, x: MOWER_X });
     }
 
     // 对战面板 P2
@@ -257,20 +288,23 @@ class EduGame {
   }
 
   _fitScale() {
-    const stage = this.scaleEl;
-    const battle = this.o.mode === 'battle';
-    const w = battle ? 1250 : 820, h = battle ? 760 : 700;
+    const scaleEl = this.scaleEl;
+    const stage = this.stageEl;
+    if (!scaleEl || !stage) return;
+    // 实测舞台尺寸（不受 transform 影响），避免硬编码宽高导致面板在窄屏被裁切
+    const w = stage.offsetWidth || 900;
+    const h = stage.offsetHeight || 700;
     // 取窗口与可视视口的较小值，避免窗口超出屏幕时算错高度
     const vv = window.visualViewport;
     const vw = Math.min(window.innerWidth, vv ? vv.width : window.innerWidth);
     const vh = Math.min(window.innerHeight, vv ? vv.height : window.innerHeight) - 8;
     const s = Math.min(vw / w, vh / h);
-    stage.style.transform = `scale(${s})`;
-    stage.style.transformOrigin = 'top left';
-    stage.style.position = 'absolute';
+    scaleEl.style.transform = `scale(${s})`;
+    scaleEl.style.transformOrigin = 'top left';
+    scaleEl.style.position = 'absolute';
     // 在可视区域内水平垂直居中
-    stage.style.left = Math.max(0, (vw - w * s) / 2) + 'px';
-    stage.style.top = Math.max(0, (vh - h * s) / 2) + 'px';
+    scaleEl.style.left = Math.max(0, (vw - w * s) / 2) + 'px';
+    scaleEl.style.top = Math.max(0, (vh - h * s) / 2) + 'px';
   }
 
   // ==================== 单人：卡片与种植 ====================
@@ -535,7 +569,7 @@ class EduGame {
     d.innerHTML = '<img class="zimg">' + (info.hat ? `<img class="zhat" src="${info.hat}">` : '');
     this.field.appendChild(d);
     const speed = info.speed * this.o.zombieSpeedMul;
-    const z = { type, info, row, x: FIELD_W - 10, hp: info.hp, maxHp: info.hp,
+    const z = { type, info, row, x: ZOMBIE_SPAWN_X, hp: info.hp, maxHp: info.hp,
       speed, dmg: info.dmg, slowT: 0, eating: null, el: d, img: d.querySelector('.zimg'),
       curFrame: null, animT: Math.random() * 3,
       hpBar: (() => { const hb = el('div', 'hpbar'); d.appendChild(hb); return hb; })() };
@@ -651,7 +685,7 @@ class EduGame {
       // 攻击
       p.shooting = false;
       if (p.info.dmg && this.attackLock <= 0) {
-        const target = this.zombies.some(z => z.row === p.row && z.x > cellX(p.col) - 20 && z.x < FIELD_W + 30);
+        const target = this.zombies.some(z => z.row === p.row && z.x > cellX(p.col) - 20 && z.x < FIELD_W + 70);
         if (target) {
           p.shooting = true;
           p.shootT -= dt;
@@ -700,7 +734,7 @@ class EduGame {
         SFX.hit();
         pea.el.remove(); this.peas = this.peas.filter(x => x !== pea);
         if (hit.hp <= 0) this._killZombie(hit);
-      } else if (pea.x > FIELD_W + 30) {
+      } else if (pea.x > FIELD_W + 90) {
         pea.el.remove(); this.peas = this.peas.filter(x => x !== pea);
       }
     });
@@ -764,7 +798,7 @@ class EduGame {
     const d = el('div', 'pea' + (slow ? ' frozen' : ''));
     d.innerHTML = '<img src="images/bullet.png">';
     this.field.appendChild(d);
-    this.peas.push({ x: cellX(p.col) + 24, y: cellY(p.row) - 14, row: p.row, dmg, slow, delay: delay || 0, el: d });
+    this.peas.push({ x: cellX(p.col) + 28, y: cellY(p.row) - 14, row: p.row, dmg, slow, delay: delay || 0, el: d });
   }
 
   _explode(p) {
@@ -791,6 +825,8 @@ class EduGame {
     this.kills++;
     SFX.zombieDown();
     this.zombies = this.zombies.filter(x => x !== z);
+    z.hp = 0;
+    z.hpBar.style.width = '0%';
     z.dying = true; z.dieT = 0; z.curFrame = null;
     this.dying.push(z);
   }
@@ -851,6 +887,7 @@ class EduGame {
       z.el.style.left = z.x - 50 + 'px';
       z.el.style.top = cellY(z.row) - 62 + 'px';
       z.hpBar.style.width = Math.max(0, z.hp / z.maxHp * 100) + '%';
+      z.hpBar.style.background = z.hp / z.maxHp > 0.5 ? '#4caf50' : (z.hp / z.maxHp > 0.25 ? '#ff9800' : '#e53935');
       const frames = z.eating ? ZOMBIE_FRAMES.attack : ZOMBIE_FRAMES.run;
       const f = frames[Math.floor((this.time * 12 + z.animT * 9) % frames.length)];
       if (z.curFrame !== f) { z.img.src = f; z.curFrame = f; }
@@ -867,8 +904,8 @@ class EduGame {
       return true;
     });
     this.peas.forEach(pea => {
-      pea.el.style.left = pea.x - 11 + 'px';
-      pea.el.style.top = pea.y - 7 + 'px';
+      pea.el.style.left = pea.x - 16 + 'px';
+      pea.el.style.top = pea.y - 10 + 'px';
     });
   }
 

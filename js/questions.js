@@ -20,7 +20,7 @@ const QuestionEngine = {
 
   config: {
     subject: 'pinyin',   // pinyin | english | math
-    grade: 2,            // 1-6
+    grade: 4,            // 1-6
     answerMode: 'choice', // choice | input（仅英语"看中文拼英语"受影响）
     battleSpeed: true,   // 对战模式比拼答题速度
   },
@@ -162,18 +162,25 @@ const QuestionEngine = {
       const a = this._ri(2, 9), b = this._ri(2, 9), c = this._ri(2, 20); // 两步混合
       return this._input(`${a} × ${b} + ${c} = ?`, '两步混合运算', a * b + c, BANKS.math.koujue.yunsuan, '四则混合运算');
     }
-    if (g === 4) {
+    if (g === 4) { // 北师大版四年级上册：大数 / 线与角 / 整数乘法(二) / 运算律 / 运用数量关系解决问题
       const t = Math.random();
-      if (t < 0.4) { // (a+b)×c
+      if (t < 0.06) { // (a+b)×c
         const a = this._ri(2, 15), b = this._ri(2, 15), c = this._ri(2, 6);
         return this._input(`(${a} + ${b}) × ${c} = ?`, '带括号混合运算', (a + b) * c, BANKS.math.koujue.yunsuan, '四则混合运算');
       }
-      if (t < 0.7) { // a×b − c÷d
+      if (t < 0.12) { // a×b − c÷d
         const d = this._ri(2, 6), c = d * this._ri(2, 6), a = this._ri(3, 9), b = this._ri(3, 9);
         return this._input(`${a} × ${b} − ${c} ÷ ${d} = ?`, '乘除混合运算', a * b - c / d, BANKS.math.koujue.yunsuan, '四则混合运算');
       }
-      const p = this._ri(2, 6), q = this._ri(2, 6); // 倍数应用题
-      return this._input(`果园里有 ${p} 棵桃树，梨树的棵数是桃树的 ${q} 倍，梨树有多少棵？`, '倍数应用题', p * q, '', '简单应用题');
+      if (t < 0.16) { // 倍数应用题
+        const p = this._ri(2, 6), q = this._ri(2, 6);
+        return this._input(`果园里有 ${p} 棵桃树，梨树的棵数是桃树的 ${q} 倍，梨树有多少棵？`, '倍数应用题', p * q, '', '简单应用题');
+      }
+      if (t < 0.40) return this._genOpLaws();       // 运算律 ~24%
+      if (t < 0.58) return this._genBigNumbers();   // 认识更大的数 ~18%
+      if (t < 0.72) return this._genAngles();       // 线与角 ~14%
+      if (t < 0.84) return this._genMul2();         // 整数乘法（二） ~12%
+      return this._genQuantity();                   // 运用数量关系解决问题 ~16%
     }
     if (g === 5) { // 小数加减
       const a = (this._ri(10, 900) / 10).toFixed(1), b = (this._ri(10, 900) / 10).toFixed(1);
@@ -190,6 +197,231 @@ const QuestionEngine = {
     }
     const v = this._ri(20, 60), h = this._ri(2, 5); // 行程
     return this._input(`一辆汽车每小时行驶 ${v} 千米，行驶了 ${h} 小时，一共行驶多少千米？`, '行程应用题', v * h, '', '简单应用题');
+  },
+
+  // ==================== 四年级下册：运算律 ====================
+  // 覆盖：加法交换律/结合律、乘法交换律/结合律/分配律、减法的性质
+  _genOpLaws() {
+    const t = this._rand(['addNice', 'mulNice', 'distributive', 'minusNice', 'lawName', 'fillBlank']);
+
+    if (t === 'addNice') { // 加法交换律 + 结合律 凑整
+      const p = this._ri(11, 88), q = 100 - p, c = this._ri(11, 89);
+      return this._input(`${p} + ${c} + ${q} = ?`, '加法简便计算', 100 + c, '', '运算律·加法');
+    }
+    if (t === 'mulNice') { // 乘法交换律 + 结合律 凑整
+      const pair = this._rand([[25, 4], [125, 8], [50, 2], [20, 5]]);
+      const p = pair[0], q = pair[1], a = this._ri(2, 9);
+      return this._input(`${a} × ${p} × ${q} = ?`, '乘法简便计算', a * p * q, '', '运算律·乘法');
+    }
+    if (t === 'distributive') { // 乘法分配律（逆用）
+      const c = this._rand([12, 15, 16, 24, 25, 35, 45]);
+      const a = this._ri(11, 89), b = 100 - a;
+      return this._input(`${a} × ${c} + ${b} × ${c} = ?`, '乘法分配律简便计算', 100 * c, '', '运算律·乘法分配律');
+    }
+    if (t === 'minusNice') { // 减法的性质：连续减两个数 = 减去它们的和
+      const b = this._ri(11, 89), c = 100 - b, a = this._ri(150, 500);
+      return this._input(`${a} − ${b} − ${c} = ?`, '连减简便计算', a - 100, '', '运算律·减法性质');
+    }
+    if (t === 'lawName') { // 认识运算律（选择题）
+      const laws = [
+        ['加法交换律', 'a + b = b + a'],
+        ['加法结合律', '(a + b) + c = a + (b + c)'],
+        ['乘法交换律', 'a × b = b × a'],
+        ['乘法结合律', '(a × b) × c = a × (b × c)'],
+        ['乘法分配律', '(a + b) × c = a × c + b × c'],
+        ['减法的性质', 'a − b − c = a − (b + c)'],
+      ];
+      const law = this._rand(laws);
+      const ds = this._shuffle(laws.filter(x => x[0] !== law[0])).slice(0, 3).map(x => x[0]);
+      return this._choice(`等式「${law[1]}」运用的是什么运算律？`, '认识运算律', law[0], ds, '', '运算律·辨析');
+    }
+
+    // fillBlank：根据运算律填数
+    const kind = this._rand(['addSwap', 'addAssoc', 'mulSwap', 'mulDist']);
+    if (kind === 'addSwap') {
+      const a = this._ri(11, 45), b = this._ri(46, 99 - a);
+      return this._input(`根据加法交换律：${a} + ${b} = ${b} + ( )，( )里应填几？`, '运算律填空', a, '', '运算律·加法');
+    }
+    if (kind === 'addAssoc') {
+      const a = this._ri(11, 60), b = this._ri(11, 60), c = this._ri(11, 60);
+      return this._input(`根据加法结合律：(${a} + ${b}) + ${c} = ${a} + (${b} + ( ))，( )里应填几？`, '运算律填空', c, '', '运算律·加法');
+    }
+    if (kind === 'mulSwap') {
+      const a = this._ri(2, 9);
+      let b = this._ri(2, 9); if (b === a) b = a === 9 ? 1 : a + 1;
+      return this._input(`根据乘法交换律：${a} × ${b} = ${b} × ( )，( )里应填几？`, '运算律填空', a, '', '运算律·乘法');
+    }
+    // mulDist
+    const a = this._ri(2, 9), c = this._ri(2, 9);
+    let d = this._ri(2, 9); if (d === c) d = c === 9 ? 8 : c + 1;
+    return this._input(`根据乘法分配律：${a} × (${c} + ${d}) = ${a} × ${c} + ${a} × ( )，( )里应填几？`, '运算律填空', d, '', '运算律·乘法分配律');
+  },
+
+  // ==================== 四年级上册：认识更大的数 ====================
+  _genBigNumbers() {
+    const t = this._rand(['wan', 'yi', 'round', 'compare', 'compose']);
+
+    if (t === 'wan') { // 改写成用“万”作单位
+      const w = this._ri(11, 999);
+      return this._input(`${w * 10000} 改写成用「万」作单位的数是 ( ) 万。`, '大数改写', w, '', '大数·改写');
+    }
+    if (t === 'yi') { // 改写成用“亿”作单位
+      const y = this._ri(11, 99);
+      return this._input(`${y * 100000000} 改写成用「亿」作单位的数是 ( ) 亿。`, '大数改写', y, '', '大数·改写');
+    }
+    if (t === 'round') { // 四舍五入到万位
+      const base = this._ri(11, 98), extra = this._ri(1, 9999);
+      const num = base * 10000 + extra;
+      const ans = extra >= 5000 ? base + 1 : base;
+      return this._input(`${num} 四舍五入到万位约是 ( ) 万。`, '求近似数', ans, '', '大数·近似数');
+    }
+    if (t === 'compare') { // 大数比较大小
+      let a = this._ri(100, 999) * 10000 + this._ri(0, 9999);
+      let b = this._ri(100, 999) * 10000 + this._ri(0, 9999);
+      while (b === a) b = this._ri(100, 999) * 10000 + this._ri(0, 9999);
+      const ans = a > b ? '>' : '<';
+      return this._choice(`比较大小：${a} ○ ${b}，○ 里应填什么？`, '大数比较大小', ans, ['>', '<', '='].filter(x => x !== ans), '', '大数·比较大小');
+    }
+    // compose：数的组成
+    const places = [[10000000, '千万'], [1000000, '百万'], [100000, '十万'], [10000, '万'], [1000, '千'], [100, '百'], [10, '十'], [1, '个']];
+    const picked = this._shuffle(places).slice(0, 3);
+    const comps = picked.map(([v, name]) => ({ v, name, d: this._ri(1, 9) }));
+    const correct = comps.reduce((s, c) => s + c.d * c.v, 0);
+    const desc = comps.map(c => `${c.d} 个${c.name}`).join('、');
+    const wrong = new Set();
+    let guard = 0;
+    while (wrong.size < 3 && guard++ < 80) {
+      const c = this._rand(comps);
+      const nv = Math.random() < 0.5 ? c.v * 10 : Math.floor(c.v / 10);
+      if (!nv) continue;
+      const cand = correct - c.d * c.v + c.d * nv;
+      if (cand > 0 && cand !== correct && !wrong.has(cand)) wrong.add(cand);
+    }
+    let k = 1;
+    while (wrong.size < 3) {
+      const cand = correct + k * 1000;
+      if (cand !== correct && !wrong.has(cand)) wrong.add(cand);
+      k++;
+    }
+    return this._choice(`一个数由 ${desc} 组成，这个数是？`, '数的组成', correct, [...wrong], '', '大数·数的组成');
+  },
+
+  // ==================== 四年级上册：线与角 ====================
+  _genAngles() {
+    const t = this._rand(['complement', 'classify', 'triangle', 'concept']);
+
+    if (t === 'complement') { // 直角/平角/周角的剩余角度
+      const kind = this._rand(['right', 'straight', 'round']);
+      if (kind === 'right') {
+        const x = this._ri(10, 80);
+        return this._input(`一个直角减去 ${x}° 的角，剩下的角是多少度？`, '角度计算', 90 - x, '', '线与角·角度计算');
+      }
+      if (kind === 'straight') {
+        const x = this._ri(15, 165);
+        return this._input(`一个平角减去 ${x}° 的角，剩下的角是多少度？`, '角度计算', 180 - x, '', '线与角·角度计算');
+      }
+      const x = this._ri(20, 340);
+      return this._input(`一个周角减去 ${x}° 的角，剩下的角是多少度？`, '角度计算', 360 - x, '', '线与角·角度计算');
+    }
+    if (t === 'classify') { // 角的分类
+      const kinds = [['锐角', this._ri(10, 80)], ['直角', 90], ['钝角', this._ri(100, 170)], ['平角', 180], ['周角', 360]];
+      const [name, deg] = this._rand(kinds);
+      const ds = this._shuffle(['锐角', '直角', '钝角', '平角', '周角'].filter(x => x !== name)).slice(0, 3);
+      return this._choice(`一个 ${deg}° 的角是什么角？`, '角的分类', name, ds, '', '线与角·角的分类');
+    }
+    if (t === 'triangle') { // 一副三角板拼角
+      const pairs = [[30, 45], [45, 60], [45, 90], [30, 90], [60, 90], [90, 90]];
+      const pr = this._rand(pairs);
+      return this._input(`用一副三角板拼角：${pr[0]}° 的角和 ${pr[1]}° 的角拼在一起，是多少度？`, '三角板拼角', pr[0] + pr[1], '', '线与角·三角板');
+    }
+    // concept：线/垂直/平行概念选择
+    const bank = [
+      { q: '下面关于线段的说法，正确的是？', a: '线段有两个端点，可以量出长度',
+        d: ['线段只有一个端点', '线段可以向两端无限延伸', '线段没有端点'] },
+      { q: '下面关于射线的说法，正确的是？', a: '射线只有一个端点，可以向一端无限延伸',
+        d: ['射线有两个端点', '射线可以向两端无限延伸', '射线没有端点'] },
+      { q: '下面关于直线的说法，正确的是？', a: '直线没有端点，可以向两端无限延伸',
+        d: ['直线只有一个端点', '直线有两个端点', '直线可以量出长度'] },
+      { q: '下面关于垂直的说法，正确的是？', a: '两条直线相交成直角，这两条直线互相垂直',
+        d: ['两条直线相交，就一定互相垂直', '两条直线互相垂直，它们一定不相交', '两条直线相交成锐角，这两条直线互相垂直'] },
+      { q: '下面关于平行的说法，正确的是？', a: '同一平面内不相交的两条直线互相平行',
+        d: ['两条直线相交，它们就互相平行', '两条互相平行的直线一定相交', '两条平行线之间的距离不相等'] },
+    ];
+    const item = this._rand(bank);
+    return this._choice(item.q, '线的认识', item.a, item.d, '', '线与角·概念');
+  },
+
+  // ==================== 四年级上册：整数乘法（二） ====================
+  _genMul2() {
+    const t = this._rand(['mul3x2', 'change', 'estimate', 'pattern']);
+
+    if (t === 'mul3x2') { // 三位数 × 两位数
+      const a = this._ri(101, 999), b = this._ri(11, 99);
+      return this._input(`${a} × ${b} = ?`, '三位数乘两位数', a * b, '', '整数乘法·三位数乘两位数');
+    }
+    if (t === 'change') { // 积的变化规律
+      const a = this._ri(12, 49), b = this._ri(11, 49), k = this._rand([2, 3, 4, 5, 10]);
+      return this._input(`已知 ${a} × ${b} = ${a * b}，那么 ${a * k} × ${b} = ?`, '积的变化规律', a * b * k, '', '整数乘法·积的变化规律');
+    }
+    if (t === 'estimate') { // 估算
+      const a = this._ri(2, 9) * 100 + this._ri(-3, 3);
+      const b = this._ri(2, 9) * 10 + this._ri(-2, 2);
+      const ans = Math.round(a / 100) * 100 * (Math.round(b / 10) * 10);
+      const ds = [ans * 10, Math.round(ans / 10), ans * 100].filter(x => x !== ans);
+      return this._choice(`估算：${a} × ${b} 的积大约是？`, '乘法估算', ans, ds.slice(0, 3), '', '整数乘法·估算');
+    }
+    // pattern：有趣的算式找规律
+    const pats = [
+      ['11 × 11 = 121，111 × 111 = 12321', '1111 × 1111', 1111 * 1111],
+      ['9 × 9 = 81，99 × 99 = 9801', '999 × 999', 999 * 999],
+      ['142857 × 1 = 142857，142857 × 2 = 285714', '142857 × 3', 142857 * 3],
+      ['1 × 9 + 2 = 11，12 × 9 + 3 = 111', '123 × 9 + 4', 123 * 9 + 4],
+    ];
+    const pa = this._rand(pats);
+    return this._input(`找规律：${pa[0]}，那么 ${pa[1]} = ?`, '找规律', pa[2], '', '整数乘法·找规律');
+  },
+
+  // ==================== 四年级上册：运用数量关系解决问题 ====================
+  _genQuantity() {
+    const t = this._rand(['totalPrice', 'price', 'count', 'distance', 'speed', 'time', 'meet', 'sumPart']);
+    const items = [['笔记本', '本'], ['钢笔', '支'], ['故事书', '本'], ['铅笔', '支'], ['面包', '个'], ['苹果', '个']];
+
+    if (t === 'totalPrice') { // 求总价
+      const it = this._rand(items), p = this._ri(3, 15), n = this._ri(2, 9);
+      return this._input(`每${it[1]}${it[0]} ${p} 元，买 ${n} ${it[1]}一共需要多少元？`, '单价·数量·总价', p * n, '', '数量关系·单价数量总价');
+    }
+    if (t === 'price') { // 求单价
+      const it = this._rand(items), p = this._ri(3, 15), n = this._ri(2, 9);
+      return this._input(`买 ${n} ${it[1]}${it[0]}一共用了 ${p * n} 元，每${it[1]}多少元？`, '单价·数量·总价', p, '', '数量关系·单价数量总价');
+    }
+    if (t === 'count') { // 求数量
+      const it = this._rand(items), p = this._ri(3, 15), n = this._ri(2, 9);
+      return this._input(`用 ${p * n} 元买${it[0]}，每${it[1]} ${p} 元，可以买多少${it[1]}？`, '单价·数量·总价', n, '', '数量关系·单价数量总价');
+    }
+    const vh = this._rand(['汽车', '火车', '客车']);
+    if (t === 'distance') { // 求路程
+      const v = this._ri(40, 120), h = this._ri(2, 8);
+      return this._input(`一辆${vh}每小时行驶 ${v} 千米，${h} 小时行驶多少千米？`, '速度·时间·路程', v * h, '', '数量关系·速度时间路程');
+    }
+    if (t === 'speed') { // 求速度
+      const v = this._ri(40, 120), h = this._ri(2, 8);
+      return this._input(`一辆${vh} ${h} 小时行驶了 ${v * h} 千米，它的速度是每小时多少千米？`, '速度·时间·路程', v, '', '数量关系·速度时间路程');
+    }
+    if (t === 'time') { // 求时间
+      const v = this._ri(40, 120), h = this._ri(2, 8);
+      return this._input(`一辆${vh}每小时行驶 ${v} 千米，行驶 ${v * h} 千米需要多少小时？`, '速度·时间·路程', h, '', '数量关系·速度时间路程');
+    }
+    if (t === 'meet') { // 相遇问题
+      const v1 = this._ri(40, 80), v2 = this._ri(40, 80), h = this._ri(2, 6);
+      return this._input(`甲、乙两车从两地同时出发相向而行，甲车每小时行 ${v1} 千米，乙车每小时行 ${v2} 千米，${h} 小时后相遇，两地相距多少千米？`, '相遇问题', (v1 + v2) * h, '', '数量关系·相遇问题');
+    }
+    // sumPart：总量与分量
+    if (Math.random() < 0.5) {
+      const total = this._ri(80, 300), a = this._ri(10, Math.floor((total - 10) / 2)), b = this._ri(10, total - 10 - a);
+      return this._input(`水果店有 ${total} 千克苹果，上午卖出 ${a} 千克，下午卖出 ${b} 千克，还剩多少千克？`, '总量与分量', total - a - b, '', '数量关系·总量与分量');
+    }
+    const a = this._ri(12, 60), b = this._ri(5, 40);
+    return this._input(`第一小组摘了 ${a} 个桃子，第二小组比第一小组多摘 ${b} 个，两个小组一共摘了多少个？`, '总量与分量', a + (a + b), '', '数量关系·总量与分量');
   },
 
   // 生成一道题
